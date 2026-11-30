@@ -1,0 +1,66 @@
+services:
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  react:
+    build:
+      context: ../../frontend
+      args:
+        VITE_API_URL: /api
+        VITE_BASE_PATH: /app/
+    restart: unless-stopped
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  seo:
+    build:
+      context: ../../seo
+    restart: unless-stopped
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:8000
+      REACT_UPSTREAM: http://react:80
+      NEXT_UPSTREAM: http://seo:3000
+    ports:
+      - "${MAILSENDER_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+      react:
+        condition: service_healthy
+      seo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

@@ -71,5 +71,7 @@ No modifiques contratos de Resources V3, bindings, managed secrets, ownership, h
 <!-- GOODMORNING FACTORY: MANAGED END -->
 
 <!-- GOODMORNING PRODUCT: CUSTOM START -->
-Agrega aquí instrucciones específicas del producto. Esta sección no es administrada por Factory.
+Mail delivery must remain disabled until a separately reviewed release explicitly enables it. This repository contains no mail provider credentials or send endpoint.
+
+The public frontend gateway serves the service from `services/mailsender/frontend`; it proxies `/api/*` to the FastAPI service at `services/mailsender/backend`. Use `services/mailsender/compose.yaml` for local validation. Coolify deployment is reconciled by Factory as independent applications; do not deploy the local Compose stack directly.
 <!-- GOODMORNING PRODUCT: CUSTOM END -->

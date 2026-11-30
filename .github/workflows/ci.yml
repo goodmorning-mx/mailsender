@@ -65,6 +65,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose config
       - run: docker compose --profile hybrid config
+      - run: docker compose -f services/mailsender/compose.yaml config
+      - run: docker compose -f services/mailsender/compose.yaml build
       - run: docker compose build
       - run: docker build --tag goodmorning-mvp-template-gateway:ci ./gateway
       - run: docker build --tag goodmorning-mvp-template-seo:ci ./seo
