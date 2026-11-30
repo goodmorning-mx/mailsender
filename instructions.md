@@ -45,12 +45,15 @@ GoodMorning Factory administra este producto. El repositorio del producto es la 
 - En hybrid, Factory compone el gateway público y mantiene React/Next como upstreams internos; no se crea un subdominio `app`.
 
 - `api` · rol `api` · puerto `8000` · healthcheck `/health` · dominio `https://api.dev.mailsender.goodmorning.mx` · auto-deploy `True`
-  - Variables declaradas (sin valores): `DATABASE_URL` [database_url, resource=postgres, driver=psycopg]
+  - Variables declaradas (sin valores): `DATABASE_URL` [database_url, resource=postgres, driver=psycopg], `APP_ENV` [literal], `MAILSENDER_PROCESS` [literal], `MAILSENDER_OPERATOR_TOKEN` [generated_secret], `MAILSENDER_EVENT_TOKEN` [generated_secret], `MAIL_SENDING_ENABLED` [literal], `MAIL_TRANSPORT` [literal]
 - `frontend` · rol `frontend` · puerto `80` · healthcheck `/` · dominio `privado` · auto-deploy `True`
   - Variables declaradas (sin valores): `VITE_API_URL` [literal], `VITE_BASE_PATH` [literal]
 - `seo` · rol `frontend` · puerto `3000` · healthcheck `/health` · dominio `privado` · auto-deploy `True`
   - Variables declaradas (sin valores): `NEXT_PUBLIC_API_URL` [literal]
 - `frontend-gateway` · rol `gateway` · puerto `80` · healthcheck `/health` · dominio `https://dev.mailsender.goodmorning.mx` · auto-deploy `True`
+- `mailpit` · rol `worker` · puerto `8000` · healthcheck `/` · dominio `privado` · auto-deploy `True`
+- `worker` · rol `worker` · puerto `8000` · healthcheck `/health` · dominio `privado` · auto-deploy `True`
+  - Variables declaradas (sin valores): `DATABASE_URL` [database_url, resource=postgres, driver=psycopg], `APP_ENV` [literal], `MAILSENDER_PROCESS` [literal], `MAIL_SENDING_ENABLED` [literal], `MAIL_TRANSPORT` [literal], `SMTP_PORT` [literal]
 
 #### Bases de datos
 
@@ -71,7 +74,7 @@ No modifiques contratos de Resources V3, bindings, managed secrets, ownership, h
 <!-- GOODMORNING FACTORY: MANAGED END -->
 
 <!-- GOODMORNING PRODUCT: CUSTOM START -->
-Mail delivery must remain disabled until a separately reviewed release explicitly enables it. This repository contains no mail provider credentials or send endpoint.
+DEV mail delivery is enabled only to the private Mailpit service. Production stays disabled until SES identity, DNS, credentials, EventBridge events, and controlled delivery have passed review. Never enable general production delivery from a product credential or manifest change alone.
 
-The public frontend gateway serves the service from `services/mailsender/frontend`; it proxies `/api/*` to the FastAPI service at `services/mailsender/backend`. Use `services/mailsender/compose.yaml` for local validation. Coolify deployment is reconciled by Factory as independent applications; do not deploy the local Compose stack directly.
+The public frontend gateway serves the operator page from `services/mailsender/frontend`; it proxies `/api/*` to FastAPI at `services/mailsender/backend`. API and worker use the same backend Dockerfile as separate processes. DEV Mailpit and PostgreSQL remain private. Use `services/mailsender/compose.yaml` for local validation. Coolify deployment is reconciled by Factory as independent applications; do not deploy the local Compose stack directly.
 <!-- GOODMORNING PRODUCT: CUSTOM END -->
