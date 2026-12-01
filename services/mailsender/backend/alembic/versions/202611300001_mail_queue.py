@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision = "202611300001"
-down_revision = None
+down_revision = "202607150001"
 branch_labels = None
 depends_on = None
 
