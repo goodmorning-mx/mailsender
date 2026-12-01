@@ -1,0 +1,3 @@
+FROM axllent/mailpit:v1.27
+ENV MP_SMTP_BIND_ADDR=0.0.0.0:8000
+EXPOSE 8000

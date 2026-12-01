@@ -1,0 +1,52 @@
+server {
+  listen 80;
+  server_name _;
+  root /usr/share/nginx/html;
+  index index.html;
+
+  location = /health {
+    access_log off;
+    default_type application/json;
+    return 200 '{"service":"goodmorning-mailsender-web","status":"ok"}';
+  }
+
+  location = /api {
+    return 308 /api/;
+  }
+
+  location /api/ {
+    proxy_http_version 1.1;
+    proxy_set_header Host ${DOLLAR}host;
+    proxy_set_header X-Forwarded-Proto ${DOLLAR}scheme;
+    proxy_set_header X-Forwarded-For ${DOLLAR}proxy_add_x_forwarded_for;
+    proxy_pass ${API_UPSTREAM}/;
+  }
+
+  location = /app {
+    return 301 /app/;
+  }
+
+  location /app/ {
+    proxy_pass ${REACT_UPSTREAM}/;
+  }
+
+  location = /seo {
+    proxy_pass ${NEXT_UPSTREAM};
+  }
+
+  location /seo/ {
+    proxy_pass ${NEXT_UPSTREAM};
+  }
+
+  location /_next/ {
+    proxy_pass ${NEXT_UPSTREAM};
+  }
+
+  location = /version.json {
+    proxy_pass ${NEXT_UPSTREAM}/version.json;
+  }
+
+  location / {
+    try_files ${DOLLAR}uri ${DOLLAR}uri/ =404;
+  }
+}
