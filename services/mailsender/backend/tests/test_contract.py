@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.main import _payload_hash
+from app.main import _payload_hash, _queue_health_payload
 from app.schemas import CVPurchaseConfirmationTemplate, MessageRequest
 from app.templates import render_template
 from app.transport import DefinitiveDeliveryError, deliver
@@ -26,6 +26,18 @@ def test_idempotency_hash_is_stable_and_content_sensitive():
     changed = sample_message(subject="different")
     assert _payload_hash(first) == _payload_hash(reordered)
     assert _payload_hash(first) != _payload_hash(changed)
+
+
+def test_queue_health_reports_the_oldest_pending_age_without_message_data():
+    from datetime import datetime, timedelta, timezone
+
+    payload = _queue_health_payload(3, datetime.now(timezone.utc) - timedelta(seconds=95))
+    assert payload["pending_count"] == 3
+    assert payload["oldest_pending_age_seconds"] >= 95
+    assert _queue_health_payload(0, None) == {
+        "pending_count": 0,
+        "oldest_pending_age_seconds": 0,
+    }
 
 
 def test_email_validation_rejects_invalid_sender():

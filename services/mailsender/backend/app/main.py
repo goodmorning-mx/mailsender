@@ -49,6 +49,12 @@ def _payload_hash(payload: MessageRequest) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def _queue_health_payload(pending_count: int, oldest_queued_at: datetime | None) -> dict[str, int]:
+    now = datetime.now(timezone.utc)
+    age = max(0, int((now - oldest_queued_at).total_seconds())) if oldest_queued_at else 0
+    return {"pending_count": pending_count, "oldest_pending_age_seconds": age}
+
+
 @app.post("/v1/messages", status_code=202, response_model=MessageAccepted)
 def enqueue_message(
     payload: MessageRequest,
@@ -118,6 +124,15 @@ def operator_messages(limit: int = 100, status_filter: str | None = None) -> lis
                  "attempt_count": item.attempt_count, "provider_message_id": item.provider_message_id,
                  "template": f"{item.template_name}@{item.template_version}" if item.template_name else None}
                 for item in rows]
+
+
+@app.get("/v1/operator/queue-health", dependencies=[Operator])
+def operator_queue_health() -> dict[str, int]:
+    pending = Message.status.in_(("queued", "sending", "uncertain"))
+    with Session() as session:
+        pending_count = session.scalar(select(func.count()).select_from(Message).where(pending)) or 0
+        oldest_queued_at = session.scalar(select(func.min(Message.queued_at)).where(pending))
+    return _queue_health_payload(int(pending_count), oldest_queued_at)
 
 
 @app.post("/v1/operator/products", response_model=ProductProvisionResponse, dependencies=[Operator])
