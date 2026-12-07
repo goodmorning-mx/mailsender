@@ -24,7 +24,7 @@
       <section class="panel"><h2>Panel de operación</h2><p class="muted">Ingresa el token de operador para consultar mensajes. Se conserva solo en esta pestaña.</p>
         <label for="token">Token de operador</label><input id="token" type="password" autocomplete="off" placeholder="Token de operador"><button id="load">Ver mensajes</button><p id="notice" role="status" aria-live="polite"></p>
       </section>
-      <section class="panel"><h2>Mensajes recientes</h2><div class="table-wrap"><table><thead><tr><th>ID</th><th>Producto</th><th>Tipo</th><th>Estado</th><th>En cola</th><th>Intentos</th></tr></thead><tbody id="messages"><tr><td colspan="6" class="muted">Autentícate para consultar.</td></tr></tbody></table></div></section>
+        <section class="panel"><h2>Mensajes recientes</h2><div class="table-wrap"><table><thead><tr><th>ID</th><th>Producto</th><th>Tipo</th><th>Plantilla</th><th>Estado</th><th>En cola</th><th>Intentos</th></tr></thead><tbody id="messages"><tr><td colspan="7" class="muted">Autentícate para consultar.</td></tr></tbody></table></div></section>
     </div>
   </main>
   <script>
@@ -35,10 +35,10 @@
         const response = await fetch('/api/v1/operator/messages', { headers: { Authorization: `Bearer ${document.querySelector('#token').value}` } });
         if (!response.ok) throw new Error(response.status === 403 ? 'Acceso de operador rechazado.' : `No se pudieron cargar mensajes (${response.status}).`);
         const messages = await response.json(); const body = document.querySelector('#messages'); body.replaceChildren();
-        if (!messages.length) { const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 6; cell.textContent = 'No hay mensajes.'; row.append(cell); body.append(row); return; }
+        if (!messages.length) { const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 7; cell.textContent = 'No hay mensajes.'; row.append(cell); body.append(row); return; }
         for (const message of messages) {
           const row = document.createElement('tr');
-          for (const value of [message.id, message.product, message.type, message.status, `${message.queue_age_seconds}s`, message.attempt_count]) { const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell); }
+          for (const value of [message.id, message.product, message.type, message.template || '—', message.status, `${message.queue_age_seconds}s`, message.attempt_count]) { const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell); }
           body.append(row);
         }
       } catch (error) { notice.textContent = error.message || 'Error de conexión.'; }
