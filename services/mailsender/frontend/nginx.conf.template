@@ -1,0 +1,61 @@
+server {
+  listen 80;
+  server_name _;
+  resolver 127.0.0.11 ipv6=off valid=5s;
+  root /usr/share/nginx/html;
+  index index.html;
+
+  location = /health {
+    access_log off;
+    default_type application/json;
+    return 200 '{"service":"goodmorning-mailsender-web","status":"ok"}';
+  }
+
+  location = /api {
+    return 308 /api/;
+  }
+
+  location /api/ {
+    set ${DOLLAR}api_upstream "${API_UPSTREAM}";
+    rewrite ^/api/(.*)${DOLLAR} /${DOLLAR}1 break;
+    proxy_http_version 1.1;
+    proxy_set_header Host ${DOLLAR}host;
+    proxy_set_header X-Forwarded-Proto ${DOLLAR}scheme;
+    proxy_set_header X-Forwarded-For ${DOLLAR}proxy_add_x_forwarded_for;
+    proxy_pass ${DOLLAR}api_upstream;
+  }
+
+  location = /app {
+    return 301 /app/;
+  }
+
+  location /app/ {
+    set ${DOLLAR}react_upstream "${REACT_UPSTREAM}";
+    rewrite ^/app/(.*)${DOLLAR} /${DOLLAR}1 break;
+    proxy_pass ${DOLLAR}react_upstream;
+  }
+
+  location = /seo {
+    set ${DOLLAR}next_upstream "${NEXT_UPSTREAM}";
+    proxy_pass ${DOLLAR}next_upstream;
+  }
+
+  location /seo/ {
+    set ${DOLLAR}next_upstream "${NEXT_UPSTREAM}";
+    proxy_pass ${DOLLAR}next_upstream;
+  }
+
+  location /_next/ {
+    set ${DOLLAR}next_upstream "${NEXT_UPSTREAM}";
+    proxy_pass ${DOLLAR}next_upstream;
+  }
+
+  location = /version.json {
+    set ${DOLLAR}next_upstream "${NEXT_UPSTREAM}";
+    proxy_pass ${DOLLAR}next_upstream/version.json;
+  }
+
+  location / {
+    try_files ${DOLLAR}uri ${DOLLAR}uri/ =404;
+  }
+}

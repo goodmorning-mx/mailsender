@@ -1,0 +1,93 @@
+import pytest
+from pydantic import ValidationError
+
+from app.main import _payload_hash
+from app.schemas import CVPurchaseConfirmationTemplate, MessageRequest
+from app.templates import render_template
+from app.transport import DefinitiveDeliveryError, deliver
+from app.config import Settings
+
+
+def sample_message(**changes):
+    values = {
+        "message_type": "test",
+        "sender": "hello@example.net",
+        "recipient": "qa@example.net",
+        "subject": "Mail Sender test",
+        "text_body": "test body",
+    }
+    values.update(changes)
+    return MessageRequest(**values)
+
+
+def test_idempotency_hash_is_stable_and_content_sensitive():
+    first = sample_message()
+    reordered = MessageRequest(**dict(reversed(list(first.model_dump().items()))))
+    changed = sample_message(subject="different")
+    assert _payload_hash(first) == _payload_hash(reordered)
+    assert _payload_hash(first) != _payload_hash(changed)
+
+
+def test_email_validation_rejects_invalid_sender():
+    with pytest.raises(ValidationError):
+        sample_message(sender="not-an-email")
+
+
+def test_versioned_cv_purchase_template_escapes_html_and_keeps_revision():
+    template = CVPurchaseConfirmationTemplate.model_validate({
+        "name": "cv_purchase_confirmation",
+        "version": "1",
+        "variables": {
+            "customer_name": "Ana <script>alert(1)</script>",
+            "order_id": "order-123",
+            "product_name": "CV Profesional",
+            "amount": "499.00",
+            "currency": "mxn",
+            "cv_url": "https://dev.cv.goodmorning.mx/cv/abc/export",
+        },
+    })
+    rendered = render_template(template)
+    assert rendered.name == "cv_purchase_confirmation"
+    assert rendered.version == "1"
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered.html_body
+    assert "<script>alert(1)</script>" not in rendered.html_body
+    assert "CV Profesional" in rendered.text_body
+
+
+def test_versioned_cv_purchase_template_rejects_unsupported_version_and_http_url():
+    payload = {
+        "name": "cv_purchase_confirmation",
+        "version": "1",
+        "variables": {
+            "customer_name": "Ana",
+            "order_id": "order-123",
+            "product_name": "CV Profesional",
+            "amount": "499.00",
+            "currency": "MXN",
+            "cv_url": "http://dev.cv.goodmorning.mx/cv/abc/export",
+        },
+    }
+    with pytest.raises(ValidationError):
+        CVPurchaseConfirmationTemplate.model_validate(payload)
+    with pytest.raises(ValidationError):
+        CVPurchaseConfirmationTemplate.model_validate({**payload, "version": "2"})
+    with pytest.raises(ValidationError):
+        CVPurchaseConfirmationTemplate.model_validate({
+            **payload,
+            "variables": {**payload["variables"], "cv_url": "https://example.net/cv/abc"},
+        })
+    with pytest.raises(ValidationError):
+        CVPurchaseConfirmationTemplate.model_validate({
+            **payload,
+            "variables": {**payload["variables"], "product_name": "CV\nBcc: attacker@example.net"},
+        })
+
+
+def test_transport_refuses_to_deliver_when_disabled():
+    settings = Settings(
+        database_url="postgresql+psycopg://x:x@localhost/x", environment="production",
+        mail_transport="disabled", mail_sending_enabled=False, smtp_host="mailpit", smtp_port=1025,
+        ses_region="", operator_token="", event_token="", product_credentials={},
+    )
+    with pytest.raises(DefinitiveDeliveryError):
+        deliver(sample_message(), settings)

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10251f"><meta name="description" content="Operación de GoodMorning Mail Sender">
+  <title>GoodMorning Mail Sender</title>
+  <style>
+    :root { color-scheme:light; font:16px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;color:#17241f;background:#f3f6f4 }
+    * { box-sizing:border-box } body { margin:0 } header { display:flex;justify-content:space-between;align-items:center;padding:1.1rem max(1rem,calc((100vw - 1100px)/2));background:#fff;border-bottom:1px solid #dce6df }
+    header strong { color:#13795b;letter-spacing:.08em;font-size:.85rem } main { max-width:1100px;margin:3rem auto;padding:0 1rem } h1 { font-size:clamp(2rem,5vw,3rem);letter-spacing:-.04em;margin:.25rem 0 } p { color:#52625b }
+    .intro,.panel { background:#fff;border:1px solid #dce6df;border-radius:16px;padding:1.5rem;box-shadow:0 12px 36px #102a2009 } .grid { display:grid;grid-template-columns:1fr 2fr;gap:1rem;margin-top:1rem;align-items:start }
+    label { display:block;font-size:.875rem;font-weight:650;margin:.8rem 0 .3rem } input { width:100%;padding:.7rem .75rem;border:1px solid #bac9c0;border-radius:8px;font:inherit }
+    button { cursor:pointer;border:0;border-radius:8px;background:#147a5b;color:#fff;font:inherit;font-weight:650;padding:.7rem 1rem;margin-top:1rem }
+    .table-wrap { overflow:auto } table { width:100%;border-collapse:collapse;font-size:.9rem } th,td { text-align:left;padding:.75rem .5rem;border-bottom:1px solid #e5ece7;white-space:nowrap } th { color:#52625b;font-size:.8rem }
+    .muted { color:#68776f } #notice { min-height:1.5rem;color:#a53434 }
+    @media(max-width:720px) { .grid { grid-template-columns:1fr } main { margin:1rem auto } header { padding:1rem } }
+  </style>
+</head>
+<body>
+  <header><strong>GOODMORNING · INFRASTRUCTURE</strong><span class="muted">Mail Sender</span></header>
+  <main>
+    <section class="intro"><p class="muted">Servicio de correo transaccional</p><h1>Mail Sender</h1><p>Cola durable, entrega y seguimiento de mensajes.</p></section>
+    <div class="grid">
+      <section class="panel"><h2>Panel de operación</h2><p class="muted">Ingresa el token de operador para consultar mensajes. Se conserva solo en esta pestaña.</p>
+        <label for="token">Token de operador</label><input id="token" type="password" autocomplete="off" placeholder="Token de operador"><button id="load">Ver mensajes</button><p id="notice" role="status" aria-live="polite"></p>
+      </section>
+        <section class="panel"><h2>Mensajes recientes</h2><div class="table-wrap"><table><thead><tr><th>ID</th><th>Producto</th><th>Tipo</th><th>Plantilla</th><th>Estado</th><th>En cola</th><th>Intentos</th></tr></thead><tbody id="messages"><tr><td colspan="7" class="muted">Autentícate para consultar.</td></tr></tbody></table></div></section>
+    </div>
+  </main>
+  <script>
+    const notice = document.querySelector('#notice');
+    document.querySelector('#load').addEventListener('click', async () => {
+      notice.textContent = '';
+      try {
+        const response = await fetch('/api/v1/operator/messages', { headers: { Authorization: `Bearer ${document.querySelector('#token').value}` } });
+        if (!response.ok) throw new Error(response.status === 403 ? 'Acceso de operador rechazado.' : `No se pudieron cargar mensajes (${response.status}).`);
+        const messages = await response.json(); const body = document.querySelector('#messages'); body.replaceChildren();
+        if (!messages.length) { const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 7; cell.textContent = 'No hay mensajes.'; row.append(cell); body.append(row); return; }
+        for (const message of messages) {
+          const row = document.createElement('tr');
+          for (const value of [message.id, message.product, message.type, message.template || '—', message.status, `${message.queue_age_seconds}s`, message.attempt_count]) { const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell); }
+          body.append(row);
+        }
+      } catch (error) { notice.textContent = error.message || 'Error de conexión.'; }
+    });
+  </script>
+</body>
+</html>
