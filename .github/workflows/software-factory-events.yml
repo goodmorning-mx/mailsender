@@ -28,7 +28,7 @@ jobs:
         with:
           script: |
             if (context.repo.owner.toLowerCase() === 'goodmorning-mx'
-              && ['goodmorning-mvp-template', 'software'].includes(context.repo.repo)) {
+              && ['goodmorning-mvp-template', 'software', 'mailsender'].includes(context.repo.repo)) {
               core.info('This repository is platform infrastructure, not a managed product; skipping portal events.');
               return;
             }
