@@ -21,4 +21,6 @@ USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3000/health || exit 1
-CMD ["node", "server.js"]
+# Next standalone binds to process.env.HOSTNAME. Coolify supplies the container
+# name as HOSTNAME at runtime, so set the listener address explicitly here.
+CMD ["sh", "-c", "HOSTNAME=0.0.0.0 exec node server.js"]
