@@ -18,6 +18,7 @@ from app.models import Message, ProviderEvent
 from app.models import ProductCredential
 from app.operator_schemas import ProductProvisionRequest, ProductProvisionResponse
 from app.schemas import MessageAccepted, MessageRequest
+from app.templates import RenderedTemplate, render_template
 
 settings = get_settings()
 engine, Session = make_session_factory(settings.database_url)
@@ -61,6 +62,12 @@ def enqueue_message(
         raise HTTPException(status_code=403, detail="Sender is not authorized for this product")
     if not settings.mail_sending_enabled:
         raise HTTPException(status_code=503, detail="Mail delivery is disabled")
+    rendered: RenderedTemplate | None = render_template(payload.template) if payload.template else None
+    subject = rendered.subject if rendered else payload.subject
+    text_body = rendered.text_body if rendered else payload.text_body
+    html_body = rendered.html_body if rendered else payload.html_body
+    template_name = rendered.name if rendered else None
+    template_version = rendered.version if rendered else None
     digest = _payload_hash(payload)
     try:
         with Session.begin() as session:
@@ -78,8 +85,8 @@ def enqueue_message(
                 raise HTTPException(status_code=429, detail="Product daily quota exceeded")
             message = Message(product_id=product, message_type=payload.message_type, idempotency_key=idempotency_key,
                               payload_hash=digest, sender=payload.sender.lower(), recipient=payload.recipient.lower(),
-                              subject=payload.subject, text_body=payload.text_body, html_body=payload.html_body,
-                              status="queued")
+                              subject=subject, text_body=text_body, html_body=html_body,
+                              template_name=template_name, template_version=template_version, status="queued")
             session.add(message)
             session.flush()
             session.execute(text("SELECT pg_notify('mailsender_queue', :message_id)"), {"message_id": str(message.id)})
@@ -108,7 +115,8 @@ def operator_messages(limit: int = 100, status_filter: str | None = None) -> lis
         return [{"id": str(item.id), "product": item.product_id, "type": item.message_type,
                  "status": item.status, "queued_at": item.queued_at.isoformat(),
                  "queue_age_seconds": max(0, int((now - item.queued_at).total_seconds())),
-                 "attempt_count": item.attempt_count, "provider_message_id": item.provider_message_id}
+                 "attempt_count": item.attempt_count, "provider_message_id": item.provider_message_id,
+                 "template": f"{item.template_name}@{item.template_version}" if item.template_name else None}
                 for item in rows]
 
 

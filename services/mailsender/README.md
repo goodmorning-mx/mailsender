@@ -36,6 +36,13 @@ The service returns `202` after the queue transaction commits, reuses the
 message ID for the same key and content, and returns `409` if content changes
 under an existing key. When delivery is disabled, it returns `503`.
 
+CV purchase confirmations can supply the versioned template instead of raw
+subject/body fields. Version `cv_purchase_confirmation@1` accepts `customer_name`,
+`order_id`, `product_name`, `amount`, `currency`, and an HTTPS `cv_url`. The API
+renders text and HTML, escapes HTML variables, and stores the template name and
+version with the queued message. The operator panel never returns message bodies
+or template variables.
+
 `GET /api/v1/operator/messages` requires the operator bearer token and returns
 message ID, product, type, state, queue age, and attempt count. Bodies and
 credentials do not appear in the operator list or application logs.

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import concurrent.futures
+from email import policy
+from email.parser import BytesParser
 import json
 import os
 import subprocess
@@ -11,7 +13,8 @@ import urllib.request
 import uuid
 
 BASE = os.getenv("MAILSENDER_BASE_URL", "http://127.0.0.1:8080")
-COMPOSE = ["docker", "compose", "-p", "mailsender-service", "-f", "services/mailsender/compose.yaml"]
+COMPOSE = ["docker", "compose", "-p", os.getenv("MAILSENDER_COMPOSE_PROJECT", "mailsender-service"),
+           "-f", "services/mailsender/compose.yaml"]
 PRODUCT_TOKEN = "local-product-only"
 OPERATOR_TOKEN = "local-operator-only"
 
@@ -56,6 +59,24 @@ print(found)
     return int(result.stdout.strip())
 
 
+def mailpit_content_for_id(message_id: str) -> dict[str, str]:
+    source = r'''import json, sys, urllib.request
+with urllib.request.urlopen("http://mailpit:8025/api/v1/messages", timeout=5) as r: data=json.load(r)
+for item in data.get("messages", []):
+    with urllib.request.urlopen("http://mailpit:8025/api/v1/message/" + item["ID"] + "/raw", timeout=5) as r: raw=r.read()
+    if ("X-GM-Message-ID: " + sys.argv[1]).encode() in raw:
+        sys.stdout.buffer.write(raw)
+        break
+'''
+    result = subprocess.run([*COMPOSE, "exec", "-T", "api", "python", "-c", source, message_id],
+                            capture_output=True, timeout=30)
+    if result.returncode != 0 or not result.stdout:
+        return {}
+    parsed = BytesParser(policy=policy.default).parsebytes(result.stdout)
+    return {part.get_content_type(): part.get_content() for part in parsed.walk()
+            if part.get_content_type() in {"text/plain", "text/html"}}
+
+
 def wait_for_message(message_id: str, timeout=20):
     started = time.monotonic()
     deadline = time.monotonic() + timeout
@@ -75,7 +96,7 @@ def deliver_once(key: str, title: str):
 status, health = request("/api/health")
 assert status == 200 and health["status"] == "ok" and health["mail_sending_enabled"] is True, health
 status, version = request("/api/version")
-assert status == 200 and version["schema_revision"] == "202611300001", version
+assert status == 200 and version["schema_revision"] == "202612070001", version
 for path in ("/", "/version.json", "/app/version.json"):
     with urllib.request.urlopen(BASE + path, timeout=10) as response:
         assert response.status == 200, path
@@ -123,6 +144,37 @@ panel_status, rows = request("/api/v1/operator/messages", token=OPERATOR_TOKEN)
 assert panel_status == 200 and any(row["id"] == first["id"] for row in rows), panel_status
 denied_status, _ = request("/api/v1/operator/messages", token=PRODUCT_TOKEN)
 assert denied_status == 403, denied_status
+
+template_payload = {
+    "message_type": "purchase_confirmation",
+    "sender": "hello@example.net",
+    "recipient": "qa@example.net",
+    "template": {
+        "name": "cv_purchase_confirmation",
+        "version": "1",
+        "variables": {
+            "customer_name": "Ana <script>alert(1)</script>",
+            "order_id": "smoke-order-" + uuid.uuid4().hex,
+            "product_name": "CV Profesional",
+            "amount": "499.00",
+            "currency": "mxn",
+            "cv_url": "https://dev.cv.goodmorning.mx/cv/smoke/export",
+        },
+    },
+}
+template_status, template_message = request("/api/v1/messages", method="POST", payload=template_payload,
+    token=PRODUCT_TOKEN, key="smoke-template-" + uuid.uuid4().hex)
+assert template_status == 202, (template_status, template_message)
+wait_for_message(template_message["id"])
+rendered = mailpit_content_for_id(template_message["id"])
+assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered.get("text/html", "")
+assert "<script>alert(1)</script>" in rendered.get("text/plain", "")
+panel_status, rows = request("/api/v1/operator/messages", token=OPERATOR_TOKEN)
+template_row = next((row for row in rows if row["id"] == template_message["id"]), None)
+assert panel_status == 200 and template_row and template_row["template"] == "cv_purchase_confirmation@1"
+assert not {"text_body", "html_body", "recipient", "sender"}.intersection(template_row)
+
 print(json.dumps({"status": "ok", "concurrent_idempotency": "one_id", "mailpit_deliveries": "verified_by_message_id",
                   "notification_latency_seconds": round(notification_latency, 2),
-                  "recovery_after_container_restart": "ok", "operator_panel": "ok", "message_id": first["id"]}))
+                  "recovery_after_container_restart": "ok", "operator_panel": "ok",
+                  "versioned_template": "rendered_and_audited"}))
