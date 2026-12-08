@@ -18,6 +18,7 @@ class Settings:
     operator_token: str
     event_token: str
     product_credentials: dict[str, dict[str, object]]
+    ses_configuration_set: str = ""
     max_attempts: int = 5
     reservation_seconds: int = 120
     retry_seconds: int = 30
@@ -43,6 +44,7 @@ def get_settings() -> Settings:
         smtp_host=(parsed_smtp_url.hostname if parsed_smtp_url else os.getenv("SMTP_HOST", "mailpit")) or "mailpit",
         smtp_port=(parsed_smtp_url.port if parsed_smtp_url else int(os.getenv("SMTP_PORT", "1025"))) or 1025,
         ses_region=os.getenv("SES_REGION", "us-east-1"),
+        ses_configuration_set=os.getenv("SES_CONFIGURATION_SET", ""),
         operator_token=os.getenv("MAILSENDER_OPERATOR_TOKEN", ""),
         event_token=os.getenv("MAILSENDER_EVENT_TOKEN", ""),
         product_credentials=credentials,

@@ -1,3 +1,6 @@
+import sys
+import types
+
 import pytest
 from pydantic import ValidationError
 
@@ -103,3 +106,32 @@ def test_transport_refuses_to_deliver_when_disabled():
     )
     with pytest.raises(DefinitiveDeliveryError):
         deliver(sample_message(), settings)
+
+
+def test_ses_transport_uses_the_configured_event_publishing_set(monkeypatch):
+    requests = []
+
+    class FakeSesClient:
+        def send_email(self, **request):
+            requests.append(request)
+            return {"MessageId": "ses-message-123"}
+
+    boto3 = types.ModuleType("boto3")
+    boto3.client = lambda service, region_name: FakeSesClient()
+    botocore = types.ModuleType("botocore")
+    exceptions = types.ModuleType("botocore.exceptions")
+    exceptions.ClientError = type("ClientError", (Exception,), {})
+    botocore.exceptions = exceptions
+    monkeypatch.setitem(sys.modules, "boto3", boto3)
+    monkeypatch.setitem(sys.modules, "botocore", botocore)
+    monkeypatch.setitem(sys.modules, "botocore.exceptions", exceptions)
+    settings = Settings(
+        database_url="postgresql+psycopg://x:x@localhost/x", environment="production",
+        mail_transport="ses", mail_sending_enabled=True, smtp_host="mailpit", smtp_port=1025,
+        ses_region="us-east-1", operator_token="", event_token="", product_credentials={},
+        ses_configuration_set="goodmorning-mailsender-production",
+    )
+
+    assert deliver(sample_message(), settings) == "ses-message-123"
+    assert requests[0]["ConfigurationSetName"] == "goodmorning-mailsender-production"
+    assert requests[0]["FromEmailAddress"] == "hello@example.net"
