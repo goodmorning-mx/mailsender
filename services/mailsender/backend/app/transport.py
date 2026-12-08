@@ -49,9 +49,12 @@ def deliver(message: Message, settings: Settings) -> str | None:
             body: dict[str, dict[str, str]] = {"Text": {"Data": message.text_body, "Charset": "UTF-8"}}
             if message.html_body:
                 body["Html"] = {"Data": message.html_body, "Charset": "UTF-8"}
-            result = client.send_email(FromEmailAddress=message.sender,
+            request = dict(FromEmailAddress=message.sender,
                 Destination={"ToAddresses": [message.recipient]},
                 Content={"Simple": {"Subject": {"Data": message.subject, "Charset": "UTF-8"}, "Body": body}})
+            if settings.ses_configuration_set:
+                request["ConfigurationSetName"] = settings.ses_configuration_set
+            result = client.send_email(**request)
             return str(result["MessageId"])
         except ClientError as exc:
             code = str(exc.response.get("Error", {}).get("Code", "ProviderError"))
