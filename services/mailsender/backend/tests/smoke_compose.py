@@ -17,6 +17,7 @@ COMPOSE = ["docker", "compose", "-p", os.getenv("MAILSENDER_COMPOSE_PROJECT", "m
            "-f", "services/mailsender/compose.yaml"]
 PRODUCT_TOKEN = "local-product-only"
 OPERATOR_TOKEN = "local-operator-only"
+EVENT_TOKEN = "local-event-only"
 
 
 def request(path: str, *, method="GET", payload=None, token=None, key=None):
@@ -174,7 +175,43 @@ template_row = next((row for row in rows if row["id"] == template_message["id"])
 assert panel_status == 200 and template_row and template_row["template"] == "cv_purchase_confirmation@1"
 assert not {"text_body", "html_body", "recipient", "sender"}.intersection(template_row)
 
+# Accept an SES event before the worker has committed the provider ID, then
+# reconcile it after the provider ID becomes available. EventBridge retries
+# must remain idempotent throughout that ordering window.
+provider_id = "ses-compose-smoke-" + uuid.uuid4().hex
+event = {"id": "ses-event-" + uuid.uuid4().hex, "source": "aws.ses",
+         "detail-type": "Email Bounced",
+         "detail": {"eventType": "Bounce", "mail": {"messageId": provider_id}}}
+event_status, event_result = request("/api/v1/events/ses", method="POST", payload=event, token=EVENT_TOKEN)
+assert event_status == 200 and event_result == {"accepted": True, "duplicate": False}, (event_status, event_result)
+duplicate_status, duplicate_result = request("/api/v1/events/ses", method="POST", payload=event, token=EVENT_TOKEN)
+assert duplicate_status == 200 and duplicate_result == {"accepted": True, "duplicate": True}, (duplicate_status, duplicate_result)
+
+set_provider_id_source = '''import sys
+from app.database import make_session_factory
+from app.models import Message
+from app.config import get_settings
+_, Session = make_session_factory(get_settings().database_url)
+with Session.begin() as session:
+    session.get(Message, sys.argv[1]).provider_message_id = sys.argv[2]
+'''
+subprocess.run([*COMPOSE, "exec", "-T", "api", "python", "-c", set_provider_id_source,
+                template_message["id"], provider_id], check=True, capture_output=True, text=True)
+reconcile_source = '''from app.config import get_settings
+from app.database import make_session_factory
+from app.worker import reconcile_provider_events
+_, Session = make_session_factory(get_settings().database_url)
+reconcile_provider_events(Session)
+'''
+subprocess.run([*COMPOSE, "exec", "-T", "worker", "python", "-c", reconcile_source],
+               check=True, capture_output=True, text=True)
+panel_status, rows = request("/api/v1/operator/messages", token=OPERATOR_TOKEN)
+event_row = next((row for row in rows if row["id"] == template_message["id"]), None)
+assert panel_status == 200 and event_row and event_row["status"] == "bounced", (panel_status, event_row)
+duplicate_status, duplicate_result = request("/api/v1/events/ses", method="POST", payload=event, token=EVENT_TOKEN)
+assert duplicate_status == 200 and duplicate_result == {"accepted": True, "duplicate": True}, (duplicate_status, duplicate_result)
+
 print(json.dumps({"status": "ok", "concurrent_idempotency": "one_id", "mailpit_deliveries": "verified_by_message_id",
                   "notification_latency_seconds": round(notification_latency, 2),
                   "recovery_after_container_restart": "ok", "operator_panel": "ok",
-                  "versioned_template": "rendered_and_audited"}))
+                  "versioned_template": "rendered_and_audited", "ses_orphan_event": "reconciled_idempotently"}))

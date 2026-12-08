@@ -18,6 +18,7 @@ from app.models import Message, ProviderEvent
 from app.models import ProductCredential
 from app.operator_schemas import ProductProvisionRequest, ProductProvisionResponse
 from app.schemas import MessageAccepted, MessageRequest
+from app.ses_events import apply_ses_event, parse_ses_event
 from app.templates import RenderedTemplate, render_template
 
 settings = get_settings()
@@ -161,28 +162,36 @@ def provision_product(payload: ProductProvisionRequest) -> ProductProvisionRespo
 
 @app.post("/v1/events/ses", dependencies=[EventAuth])
 def ses_event(event: dict) -> dict[str, bool]:
-    event_id = str(event.get("id", ""))
-    detail = event.get("detail") if isinstance(event.get("detail"), dict) else event
-    mail = detail.get("mail", {}) if isinstance(detail.get("mail"), dict) else {}
-    provider_id = str(mail.get("messageId", detail.get("mailMessageId", "")))
-    event_type = str(detail.get("eventType", detail.get("notificationType", ""))).lower()
-    if not event_id or not provider_id or event_type not in {"send", "delivery", "bounce", "complaint", "reject", "deliverydelay"}:
+    try:
+        event_id, provider_id, event_type = parse_ses_event(event)
+    except ValueError:
         raise HTTPException(status_code=400, detail="Unsupported SES event")
     try:
         with Session.begin() as session:
-            if session.get(ProviderEvent, event_id):
-                return {"accepted": True, "duplicate": True}
+            existing_event = session.get(ProviderEvent, event_id)
             message = session.scalar(select(Message).where(Message.provider_message_id == provider_id).with_for_update())
-            if not message:
-                raise HTTPException(status_code=404, detail="Unknown provider message")
-            state = {"send": "accepted", "delivery": "delivered", "bounce": "bounced",
-                     "complaint": "complained", "reject": "failed", "deliverydelay": "accepted"}[event_type]
-            message.status = state
-            session.add(ProviderEvent(event_id=event_id, provider_message_id=provider_id, event_type=event_type, payload=event))
+            if existing_event:
+                if existing_event.provider_message_id != provider_id or existing_event.event_type != event_type:
+                    raise HTTPException(status_code=409, detail="SES event ID was reused with different content")
+                if message and existing_event.payload.get("linked") is not True:
+                    apply_ses_event(message, existing_event.event_type)
+                    existing_event.payload = {"linked": True}
+                return {"accepted": True, "duplicate": True}
+            session.add(ProviderEvent(event_id=event_id, provider_message_id=provider_id,
+                                      event_type=event_type, payload={"linked": message is not None}))
+            if message:
+                apply_ses_event(message, event_type)
             session.flush()
     except IntegrityError:
-        with Session() as session:
-            if session.get(ProviderEvent, event_id):
+        with Session.begin() as session:
+            existing_event = session.get(ProviderEvent, event_id)
+            if existing_event:
+                if existing_event.provider_message_id != provider_id or existing_event.event_type != event_type:
+                    raise HTTPException(status_code=409, detail="SES event ID was reused with different content")
+                message = session.scalar(select(Message).where(Message.provider_message_id == provider_id).with_for_update())
+                if message and existing_event.payload.get("linked") is not True:
+                    apply_ses_event(message, existing_event.event_type)
+                    existing_event.payload = {"linked": True}
                 return {"accepted": True, "duplicate": True}
         raise
     return {"accepted": True, "duplicate": False}

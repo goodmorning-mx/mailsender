@@ -9,11 +9,35 @@ from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.database import make_session_factory
-from app.models import Attempt, Message
+from app.models import Attempt, Message, ProviderEvent
+from app.ses_events import apply_ses_event
 from app.transport import DefinitiveDeliveryError, UncertainDeliveryError, deliver
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("mailsender.worker")
+
+
+def reconcile_provider_events(Session) -> None:
+    """Link events received just before their provider message ID was committed."""
+    with Session.begin() as session:
+        provider_ids = session.scalars(select(ProviderEvent.provider_message_id).where(
+            text("payload ->> 'linked' = 'false'")
+        ).distinct()).all()
+        # Always lock the message before its events. process_one follows the
+        # same order when it commits the SES response, avoiding deadlocks.
+        for provider_id in provider_ids:
+            message = session.scalar(select(Message).where(
+                Message.provider_message_id == provider_id
+            ).with_for_update(skip_locked=True))
+            if not message:
+                continue
+            pending = session.scalars(select(ProviderEvent).where(
+                ProviderEvent.provider_message_id == provider_id,
+                text("payload ->> 'linked' = 'false'"),
+            ).order_by(ProviderEvent.received_at).with_for_update(skip_locked=True)).all()
+            for event in pending:
+                apply_ses_event(message, event.event_type)
+                event.payload = {"linked": True}
 
 
 def _psycopg_url(url: str) -> str:
@@ -103,6 +127,14 @@ def process_one(Session, message_id: str, settings) -> None:
                 message.provider_message_id = provider_id
                 message.status = "accepted"
                 message.reserved_until = None
+                if provider_id:
+                    pending = session.scalars(select(ProviderEvent).where(
+                        ProviderEvent.provider_message_id == provider_id
+                    ).order_by(ProviderEvent.received_at).with_for_update(skip_locked=True)).all()
+                    for event in pending:
+                        if event.payload.get("linked") is not True:
+                            apply_ses_event(message, event.event_type)
+                            event.payload = {"linked": True}
 
 
 def run() -> None:
@@ -120,6 +152,7 @@ def run() -> None:
                     now = time.monotonic()
                     if last_sweep == 0.0 or now - last_sweep >= settings.queue_scan_interval_seconds:
                         recover_expired(Session, settings.reservation_seconds)
+                        reconcile_provider_events(Session)
                         last_sweep = now
                     message_id = claim_one(Session, settings)
                     if message_id:

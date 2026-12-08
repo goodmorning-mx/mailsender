@@ -9,6 +9,7 @@ from app.schemas import CVPurchaseConfirmationTemplate, MessageRequest
 from app.templates import render_template
 from app.transport import DefinitiveDeliveryError, deliver
 from app.config import Settings
+from app.ses_events import apply_ses_event, parse_ses_event
 
 
 def sample_message(**changes):
@@ -135,3 +136,25 @@ def test_ses_transport_uses_the_configured_event_publishing_set(monkeypatch):
     assert deliver(sample_message(), settings) == "ses-message-123"
     assert requests[0]["ConfigurationSetName"] == "goodmorning-mailsender-production"
     assert requests[0]["FromEmailAddress"] == "hello@example.net"
+
+
+def test_ses_eventbridge_event_type_is_normalized():
+    event = {"id": "evt-1", "detail": {"eventType": "DeliveryDelay", "mail": {"messageId": "ses-1"}}}
+    assert parse_ses_event(event) == ("evt-1", "ses-1", "deliverydelay")
+
+
+def test_ses_event_parser_rejects_missing_provider_ids_and_unknown_types():
+    with pytest.raises(ValueError):
+        parse_ses_event({"id": "evt-1", "detail": {"eventType": "delivery"}})
+    with pytest.raises(ValueError):
+        parse_ses_event({"id": "evt-1", "detail": {"eventType": "open", "mail": {"messageId": "ses-1"}}})
+
+
+def test_ses_events_do_not_regress_a_message_when_arriving_out_of_order():
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(status="bounced")
+    apply_ses_event(message, "delivery")
+    assert message.status == "bounced"
+    apply_ses_event(message, "complaint")
+    assert message.status == "complained"
